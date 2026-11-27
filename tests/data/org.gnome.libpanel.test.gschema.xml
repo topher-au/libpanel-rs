@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.libpanel.test.editor">
+    <key name="width" type="i">
+      <range min="0" max="200"/>
+      <default>80</default>
+    </key>
+    <key name="wrap" type="b">
+      <default>false</default>
+    </key>
+    <key name="theme" type="s">
+      <default>'light'</default>
+    </key>
+  </schema>
+</schemalist>

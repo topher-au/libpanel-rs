@@ -1,0 +1,19 @@
+[package]
+name = "libpanel-rs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "LGPL-3.0-or-later"
+description = "A Rust reimplementation of libpanel, the dock and panel widget library for GTK 4"
+
+[lib]
+name = "panel"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+futures-channel = "0.3"
+glib = { version = "0.22", features = ["v2_72"] }
+
+[build-dependencies]
+glib-build-tools = "0.22"
