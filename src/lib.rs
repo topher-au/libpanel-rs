@@ -9,6 +9,7 @@ mod dock;
 mod dock_child;
 mod document_workspace;
 mod drop_controls;
+mod drop_zone;
 mod frame;
 mod frame_header;
 mod frame_header_bar;

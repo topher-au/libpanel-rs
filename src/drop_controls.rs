@@ -1,10 +1,14 @@
-//! The drop targets overlaid on a frame while a panel is being dragged.
+//! The drop target overlaid on a frame while a panel is being dragged.
+//!
+//! Where the panel is released decides whether it is added to the frame or the
+//! frame is split. A preview of the outcome is drawn under the pointer.
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib, graphene};
+use gtk::{gdk, glib, graphene, gsk};
 use std::cell::{Cell, RefCell};
 
+use crate::drop_zone;
 use crate::prelude::*;
 use crate::resizer::Resizer;
 use crate::util;
@@ -13,28 +17,20 @@ use crate::{Area, Dock, Frame, FrameSwitcher, Grid, Paned, Widget};
 mod imp {
     use super::*;
 
-    #[derive(Default, gtk::CompositeTemplate, glib::Properties)]
-    #[template(file = "../resources/ui/panel-drop-controls.ui")]
+    /// The opacity of the preview's fill relative to its outline.
+    const FILL_ALPHA: f32 = 0.3;
+    /// Keeps empty dock areas large enough to drop onto.
+    const MIN_SIZE: i32 = 48;
+
+    #[derive(Default, glib::Properties)]
     #[properties(wrapper_type = super::DropControls)]
     pub struct DropControls {
-        #[template_child]
-        pub child: TemplateChild<gtk::Grid>,
-        #[template_child]
-        pub bottom: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub center: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub left: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub right: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub top: TemplateChild<gtk::Button>,
-
         #[property(get, set = Self::set_area, builder(Area::Center))]
         pub area: Cell<Area>,
 
         pub drop_before: RefCell<Option<Widget>>,
-        pub in_drop: Cell<bool>,
+        /// The zone under the pointer while a panel hovers over the frame.
+        pub hover: Cell<Option<Area>>,
     }
 
     #[glib::object_subclass]
@@ -44,13 +40,7 @@ mod imp {
         type ParentType = gtk::Widget;
 
         fn class_init(class: &mut Self::Class) {
-            class.bind_template();
-            class.set_layout_manager_type::<gtk::BinLayout>();
             class.set_css_name("paneldropcontrols");
-        }
-
-        fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
-            obj.init_template();
         }
     }
 
@@ -58,18 +48,7 @@ mod imp {
     impl ObjectImpl for DropControls {
         fn constructed(&self) {
             self.parent_constructed();
-            let obj = self.obj();
-            self.setup_drop_target(self.bottom.upcast_ref(), Area::Bottom);
-            self.setup_drop_target(self.center.upcast_ref(), Area::Center);
-            self.setup_drop_target(self.left.upcast_ref(), Area::Start);
-            self.setup_drop_target(self.right.upcast_ref(), Area::End);
-            self.setup_drop_target(self.top.upcast_ref(), Area::Top);
-            self.setup_drop_target(obj.upcast_ref(), Area::Center);
-        }
-
-        fn dispose(&self) {
-            self.dispose_template();
-            util::unparent_children(&*self.obj());
+            self.setup_drop_target();
         }
     }
 
@@ -83,24 +62,41 @@ mod imp {
                 );
             }
         }
+
+        fn unmap(&self) {
+            self.drop_finished();
+            self.parent_unmap();
+        }
+
+        fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            (MIN_SIZE, MIN_SIZE, -1, -1)
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let Some(zone) = self.hover.get() else {
+                return;
+            };
+            let obj = self.obj();
+            let path = drop_zone::preview_path(zone, &self.content_bounds());
+            let outline = obj.color();
+            let fill = gdk::RGBA::new(
+                outline.red(),
+                outline.green(),
+                outline.blue(),
+                outline.alpha() * FILL_ALPHA,
+            );
+            snapshot.append_fill(&path, gsk::FillRule::Winding, &fill);
+            snapshot.append_stroke(&path, &gsk::Stroke::new(1.0), &outline);
+        }
     }
 
     impl DropControls {
         fn set_area(&self, area: Area) {
             self.area.set(area);
-            let (top_bottom, left_right) = match area {
-                Area::Start | Area::End => (true, false),
-                Area::Top | Area::Bottom => (false, true),
-                Area::Center => (true, true),
-            };
-            self.center.set_visible(true);
-            self.top.set_visible(top_bottom);
-            self.bottom.set_visible(top_bottom);
-            self.left.set_visible(left_right);
-            self.right.set_visible(left_right);
         }
 
-        fn setup_drop_target(&self, widget: &gtk::Widget, area: Area) {
+        fn setup_drop_target(&self) {
+            let obj = self.obj();
             let target = gtk::DropTarget::new(
                 glib::Type::INVALID,
                 gdk::DragAction::COPY | gdk::DragAction::MOVE,
@@ -109,44 +105,40 @@ mod imp {
             target.set_preload(true);
             target.connect_accept(|_, _| true);
 
-            let weak = self.obj().downgrade();
+            let weak = obj.downgrade();
             target.connect_value_notify(move |target| {
                 if let Some(obj) = weak.upgrade() {
                     obj.imp().on_value_notify(target);
                 }
             });
-            let weak = self.obj().downgrade();
+            let weak = obj.downgrade();
+            target.connect_enter(move |_, x, y| match weak.upgrade() {
+                Some(obj) => obj.imp().on_motion(x, y),
+                None => gdk::DragAction::empty(),
+            });
+            let weak = obj.downgrade();
             target.connect_motion(move |_, x, y| match weak.upgrade() {
                 Some(obj) => obj.imp().on_motion(x, y),
                 None => gdk::DragAction::empty(),
             });
-            let weak = self.obj().downgrade();
-            target.connect_drop(move |_, value, _, _| {
+            let weak = obj.downgrade();
+            target.connect_drop(move |_, value, x, y| {
                 weak.upgrade()
-                    .is_some_and(|obj| obj.imp().on_drop(value, area))
+                    .is_some_and(|obj| obj.imp().on_drop(value, x, y))
             });
-            let weak = self.obj().downgrade();
+            let weak = obj.downgrade();
             target.connect_leave(move |_| {
                 if let Some(obj) = weak.upgrade() {
                     obj.imp().drop_finished();
                 }
             });
-            let weak = self.obj().downgrade();
-            target.connect_enter(move |_, _, _| {
-                if let Some(obj) = weak.upgrade() {
-                    let imp = obj.imp();
-                    imp.in_drop.set(true);
-                    imp.drop_before.take();
-                    obj.queue_allocate();
-                }
-                gdk::DragAction::MOVE
-            });
-            widget.add_controller(target);
+            obj.add_controller(target);
         }
 
         fn drop_finished(&self) {
             self.drop_before.take();
-            self.in_drop.set(false);
+            self.hover.set(None);
+            self.obj().queue_draw();
             if let Some(frame) = util::ancestor::<Frame>(&*self.obj()) {
                 frame.set_drop_before(None);
             }
@@ -163,6 +155,58 @@ mod imp {
             if !panel.reorderable() || !header.can_drop(&panel) {
                 target.reject();
             }
+        }
+
+        /// The bounds of the frame's header, relative to this widget.
+        fn header_bounds(&self) -> Option<graphene::Rect> {
+            let obj = self.obj();
+            util::ancestor::<Frame>(&*obj)?
+                .header()?
+                .compute_bounds(&*obj)
+        }
+
+        /// The part of the frame below or beside its header, which the zones
+        /// divide.
+        fn content_bounds(&self) -> graphene::Rect {
+            let obj = self.obj();
+            let (width, height) = (obj.width() as f32, obj.height() as f32);
+            let full = graphene::Rect::new(0.0, 0.0, width, height);
+            let Some(header) = self.header_bounds() else {
+                return full;
+            };
+            let vertical = util::ancestor::<Frame>(&*obj)
+                .is_some_and(|f| f.orientation() == gtk::Orientation::Vertical);
+            if vertical {
+                // The header runs along the top.
+                let top = (header.y() + header.height()).clamp(0.0, height);
+                graphene::Rect::new(0.0, top, width, height - top)
+            } else if header.x() + header.width() / 2.0 < width / 2.0 {
+                let left = (header.x() + header.width()).clamp(0.0, width);
+                graphene::Rect::new(left, 0.0, width - left, height)
+            } else {
+                let right = header.x().clamp(0.0, width);
+                graphene::Rect::new(0.0, 0.0, right, height)
+            }
+        }
+
+        /// The zone at the given point. The header always adds to the frame,
+        /// so that pages can be placed among its tabs.
+        fn zone_at(&self, x: f64, y: f64) -> Area {
+            let point = graphene::Point::new(x as f32, y as f32);
+            if self
+                .header_bounds()
+                .is_some_and(|header| header.contains_point(&point))
+            {
+                return Area::Center;
+            }
+            let content = self.content_bounds();
+            drop_zone::zone_at(
+                self.area.get(),
+                content.width(),
+                content.height(),
+                point.x() - content.x(),
+                point.y() - content.y(),
+            )
         }
 
         /// Finds the page under the pointer when hovering a frame switcher.
@@ -205,20 +249,26 @@ mod imp {
         }
 
         fn on_motion(&self, x: f64, y: f64) -> gdk::DragAction {
-            let Some(frame) = util::ancestor::<Frame>(&*self.obj()) else {
+            let obj = self.obj();
+            let Some(frame) = util::ancestor::<Frame>(&*obj) else {
                 return gdk::DragAction::empty();
             };
+            let zone = self.zone_at(x, y);
+            if self.hover.replace(Some(zone)) != Some(zone) {
+                obj.queue_draw();
+            }
             let before = frame
                 .header()
                 .and_downcast::<FrameSwitcher>()
                 .and_then(|switcher| self.page_under(&switcher, x, y));
+            self.drop_before.replace(before.clone());
+            // Also redraws the switcher's marker, which depends on the zone.
             frame.set_drop_before(before.as_ref());
-            self.drop_before.replace(before);
             gdk::DragAction::MOVE
         }
 
-        fn on_drop(&self, value: &glib::Value, area: Area) -> bool {
-            let success = self.perform_drop(value, area).is_some();
+        fn on_drop(&self, value: &glib::Value, x: f64, y: f64) -> bool {
+            let success = self.perform_drop(value, self.zone_at(x, y)).is_some();
             self.drop_finished();
             success
         }
@@ -232,7 +282,10 @@ mod imp {
 
         fn perform_drop(&self, value: &glib::Value, area: Area) -> Option<()> {
             let obj = self.obj();
-            let before = self.drop_before.borrow().clone();
+            // A position among the pages only applies to the frame itself.
+            let before = (area == Area::Center)
+                .then(|| self.drop_before.borrow().clone())
+                .flatten();
             let mut target = util::ancestor::<Frame>(&*obj)?;
             let panel = value.get::<Widget>().ok()?;
             let source = util::ancestor::<Frame>(&panel)?;
@@ -314,7 +367,8 @@ glib::wrapper! {
 }
 
 impl DropControls {
+    /// Whether a dragged panel would be added to the frame if released now.
     pub(crate) fn in_drop(&self) -> bool {
-        self.imp().in_drop.get()
+        self.imp().hover.get() == Some(Area::Center)
     }
 }

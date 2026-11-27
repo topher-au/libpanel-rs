@@ -71,7 +71,8 @@ env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo tes
 
 GType names, CSS node names, properties, signals, UI file syntax (`<child
 type="start">`, internal children) and the serialized session format are the
-same, so existing `.ui` files and stylesheets work. Because the type names
+same, so existing `.ui` files and stylesheets work, apart from the drop controls
+described under [Beyond upstream](#beyond-upstream). Because the type names
 match, **the C library and this crate cannot be loaded into the same process**.
 
 Translations come from the `libpanel` gettext domain, so they appear when the C
@@ -113,13 +114,29 @@ source rather than reproducing them in the C library:
 - The status bar spacer ignores hidden items, and the header bar's "modified"
   marker reappears after a frame has been empty.
 
-### Known difference
+## Beyond upstream
 
-In a headless X11 test on GTK 4.24.1, releasing a dragged panel on one of the
-directional drop buttons (left, right, top, bottom) made libpanel 1.10.4 and a
-build of current upstream add it to the hovered frame, as if dropped in the
-center. This port splits off a new column or row, which is what the upstream
-source is written to do. The cause of the difference has not been established.
+### Larger drag-and-drop targets
+
+This implements upstream issue
+[GNOME/libpanel#3](https://gitlab.gnome.org/GNOME/libpanel/-/issues/3), which
+is still open there. The small direction buttons are replaced by zones covering
+the whole frame, and a preview shows what releasing the panel will do.
+
+- The middle adds the panel to the frame. So does the header, where it can also
+  be placed among the tabs.
+- A zone along an edge, a quarter of the frame deep, splits towards that edge.
+  The boundaries between zones run diagonally from the corners.
+- Start and end panels split only up or down, and top and bottom panels only
+  left or right, as before.
+
+Themes can set the preview color with `panelframe paneldropcontrols { color: … }`.
+Styles for the old buttons no longer apply.
+
+Where a split puts the panel is unchanged from upstream. In the document grid,
+dropping on the top or bottom edge of a frame which already has a neighbour in
+that direction adds the panel to the neighbouring frame instead of creating
+one.
 
 ## License
 
