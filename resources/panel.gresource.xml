@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/gnome/libpanel">
+    <file compressed="true">stylesheet.css</file>
+    <file alias="icons/scalable/actions/panel-bottom-symbolic.svg">icons/hicolor/scalable/actions/panel-bottom-symbolic.svg</file>
+    <file alias="icons/scalable/actions/panel-center-symbolic.svg">icons/hicolor/scalable/actions/panel-center-symbolic.svg</file>
+    <file alias="icons/scalable/actions/panel-left-symbolic.svg">icons/hicolor/scalable/actions/panel-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/panel-modified-symbolic.svg">icons/hicolor/scalable/actions/panel-modified-symbolic.svg</file>
+    <file alias="icons/scalable/actions/panel-right-symbolic.svg">icons/hicolor/scalable/actions/panel-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/panel-top-symbolic.svg">icons/hicolor/scalable/actions/panel-top-symbolic.svg</file>
+  </gresource>
+</gresources>
