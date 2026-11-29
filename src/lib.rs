@@ -43,6 +43,7 @@ mod settings;
 mod settings_actions;
 mod statusbar;
 mod subclass;
+mod switcher_content;
 mod theme_selector;
 mod toggle_button;
 mod types;
@@ -80,7 +81,7 @@ pub use settings::Settings;
 pub use statusbar::Statusbar;
 pub use theme_selector::ThemeSelector;
 pub use toggle_button::ToggleButton;
-pub use types::Area;
+pub use types::{Area, TitleDisplay, TitleOverflow};
 pub use widget::{
     Widget, WIDGET_KIND_ANY, WIDGET_KIND_DOCUMENT, WIDGET_KIND_UNKNOWN, WIDGET_KIND_UTILITY,
 };

@@ -1,13 +1,14 @@
 use adw::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{cairo, gdk, glib, graphene, gsk};
-use std::cell::RefCell;
+use gtk::{cairo, gdk, gio, glib, graphene, gsk, pango};
+use std::cell::{Cell, RefCell};
 
 use crate::prelude::*;
 use crate::scaler::Scaler;
 use crate::subclass_prelude::FrameHeaderImpl;
+use crate::switcher_content::SwitcherContent;
 use crate::util;
-use crate::{Dock, Frame, FrameHeader, Widget};
+use crate::{Dock, Frame, FrameHeader, TitleDisplay, TitleOverflow, Widget};
 
 const TIMEOUT_EXPAND: std::time::Duration = std::time::Duration::from_millis(500);
 const INDICATOR_SIZE: f64 = 16.0;
@@ -29,6 +30,12 @@ mod imp {
         pub frame: RefCell<Option<Frame>>,
         #[property(get = Self::orientation, set = Self::set_orientation, override_interface = gtk::Orientable)]
         pub orientation: std::marker::PhantomData<gtk::Orientation>,
+        /// What each button shows.
+        #[property(name = "title-display", get, set = Self::set_title_display, explicit_notify, builder(TitleDisplay::default()))]
+        pub title_display: Cell<TitleDisplay>,
+        /// What a button does when its title does not fit.
+        #[property(name = "title-overflow", get, set = Self::set_title_overflow, explicit_notify, builder(TitleOverflow::default()))]
+        pub title_overflow: Cell<TitleOverflow>,
 
         pub pages: RefCell<Option<(gtk::SelectionModel, [glib::SignalHandlerId; 2])>>,
         pub buttons: RefCell<Vec<Button>>,
@@ -195,6 +202,26 @@ mod imp {
             }
         }
 
+        fn set_title_display(&self, display: TitleDisplay) {
+            if self.title_display.replace(display) != display {
+                self.update_buttons();
+                self.obj().notify_title_display();
+            }
+        }
+
+        fn set_title_overflow(&self, overflow: TitleOverflow) {
+            if self.title_overflow.replace(overflow) != overflow {
+                self.update_buttons();
+                self.obj().notify_title_overflow();
+            }
+        }
+
+        fn update_buttons(&self) {
+            for entry in self.buttons.borrow().iter() {
+                self.update_button(&entry.page, &entry.button);
+            }
+        }
+
         fn frame(&self) -> Option<Frame> {
             self.frame.borrow().clone()
         }
@@ -277,7 +304,7 @@ mod imp {
 
             super::add_switch_on_hover(&button);
 
-            update_button(&page, &button);
+            self.update_button(&page, &button);
             button.set_parent(&*obj);
             let selected = pages.is_selected(position);
             button.set_active(selected);
@@ -296,9 +323,10 @@ mod imp {
             });
 
             let weak = button.downgrade();
+            let weak_obj = obj.downgrade();
             let page_handler = page.connect_notify_local(None, move |page, _| {
-                if let Some(button) = weak.upgrade() {
-                    update_button(page, &button);
+                if let (Some(obj), Some(button)) = (weak_obj.upgrade(), weak.upgrade()) {
+                    obj.imp().update_button(page, &button);
                 }
             });
 
@@ -432,40 +460,87 @@ mod imp {
             }
             snapshot.to_node()
         }
+
+        fn update_button(&self, page: &adw::TabPage, button: &gtk::ToggleButton) {
+            let title = Some(page.title()).filter(|t| !t.is_empty());
+            let icon = page.icon();
+            let tooltip = page
+                .tooltip()
+                .filter(|t| !t.is_empty())
+                .or_else(|| title.clone());
+
+            let content = button_content(
+                icon.as_ref(),
+                title.as_deref(),
+                self.title_display.get(),
+                self.title_overflow.get(),
+            );
+            if let Some((child, style)) = content {
+                child.set_halign(gtk::Align::Center);
+                for class in ["image-button", "text-button", "image-text-button"] {
+                    button.remove_css_class(class);
+                }
+                button.set_child(Some(&child));
+                button.add_css_class(style);
+            }
+            button.set_tooltip_text(tooltip.as_deref());
+            if let Some(title) = &title {
+                button.update_property(&[gtk::accessible::Property::Label(title)]);
+            }
+
+            button.set_visible(title.is_some() || icon.is_some());
+            if page.needs_attention() {
+                button.add_css_class("needs-attention");
+            } else {
+                button.remove_css_class("needs-attention");
+            }
+        }
     }
 
-    fn update_button(page: &adw::TabPage, button: &gtk::ToggleButton) {
-        let title = Some(page.title()).filter(|t| !t.is_empty());
-        let icon = page.icon();
-        let tooltip = page
-            .tooltip()
-            .filter(|t| !t.is_empty())
-            .or_else(|| title.clone());
+    /// The child of a button and the style class describing it, or `None` if
+    /// there is neither an icon nor a title.
+    fn button_content(
+        icon: Option<&gio::Icon>,
+        title: Option<&str>,
+        display: TitleDisplay,
+        overflow: TitleOverflow,
+    ) -> Option<(gtk::Widget, &'static str)> {
+        // Each part stands in for the other if it is missing.
+        let shows_title = display != TitleDisplay::Icon || icon.is_none();
+        let shows_icon = display != TitleDisplay::Title || title.is_none();
+        let image = icon.map(gtk::Image::from_gicon);
+        let Some(title) = title.filter(|_| shows_title) else {
+            return image.map(|image| (image.upcast(), "image-button"));
+        };
 
-        if let Some(icon) = &icon {
-            let image = gtk::Image::from_gicon(icon);
-            image.set_halign(gtk::Align::Center);
-            button.remove_css_class("text-button");
-            button.add_css_class("image-button");
-            button.set_child(Some(&image));
-        } else if let Some(title) = &title {
-            let label = gtk::Label::new(Some(title));
-            label.set_halign(gtk::Align::Center);
-            button.remove_css_class("image-button");
-            button.add_css_class("text-button");
-            button.set_child(Some(&label));
-        }
-        button.set_tooltip_text(tooltip.as_deref());
-        if let Some(title) = &title {
-            button.update_property(&[gtk::accessible::Property::Label(title)]);
-        }
-
-        button.set_visible(title.is_some() || icon.is_some());
-        if page.needs_attention() {
-            button.add_css_class("needs-attention");
+        let shows_icon = shows_icon && image.is_some();
+        let style = if shows_icon {
+            "image-text-button"
         } else {
-            button.remove_css_class("needs-attention");
-        }
+            "text-button"
+        };
+        let label = gtk::Label::new(Some(title));
+        let child = match image {
+            Some(image) if overflow == TitleOverflow::IconOnly => {
+                SwitcherContent::new(image, label, shows_icon).upcast()
+            }
+            image => {
+                if overflow != TitleOverflow::Full {
+                    label.set_ellipsize(pango::EllipsizeMode::End);
+                }
+                match image.filter(|_| shows_icon) {
+                    Some(image) => {
+                        // The theme spaces the box of an image-text-button.
+                        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                        content.append(&image);
+                        content.append(&label);
+                        content.upcast()
+                    }
+                    None => label.upcast(),
+                }
+            }
+        };
+        Some((child, style))
     }
 }
 
@@ -532,6 +607,9 @@ pub(crate) fn drag_icon(source: &gtk::Widget, panel: &Widget) -> Option<gdk::Pai
 
 glib::wrapper! {
     /// A [`FrameHeader`] showing one toggle button per page.
+    ///
+    /// By default each button shows the page's icon, or its title if it has no
+    /// icon. See [`TitleDisplay`] and [`TitleOverflow`] for the alternatives.
     pub struct FrameSwitcher(ObjectSubclass<imp::FrameSwitcher>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable, FrameHeader;

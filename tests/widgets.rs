@@ -120,6 +120,132 @@ fn frame_binds_page_properties() {
     assert!(tab.is_loading());
 }
 
+/// A frame holding one page with an icon, and its switcher button.
+fn switcher_button() -> (panel::Widget, panel::FrameSwitcher, gtk::ToggleButton) {
+    panel::init();
+    let frame = panel::Frame::new();
+    let page = common::page("Terminal");
+    page.set_icon_name(Some("utilities-terminal-symbolic"));
+    frame.add(&page);
+    let switcher = frame
+        .header()
+        .and_downcast::<panel::FrameSwitcher>()
+        .expect("default header");
+    let button = switcher
+        .first_child()
+        .and_downcast::<gtk::ToggleButton>()
+        .expect("button");
+    (page, switcher, button)
+}
+
+/// The image and label inside a switcher button.
+fn parts(button: &gtk::ToggleButton) -> (Option<gtk::Image>, Option<gtk::Label>) {
+    let child = button.child().expect("button child");
+    let parts = if child.is::<gtk::Image>() || child.is::<gtk::Label>() {
+        vec![child]
+    } else {
+        std::iter::successors(child.first_child(), |w| w.next_sibling()).collect()
+    };
+    (
+        parts.iter().find_map(|w| w.clone().downcast().ok()),
+        parts.iter().find_map(|w| w.clone().downcast().ok()),
+    )
+}
+
+/// Whether there is an image, and the text of the label.
+fn contents(button: &gtk::ToggleButton) -> (bool, Option<String>) {
+    let (image, label) = parts(button);
+    (image.is_some(), label.map(|label| label.label().into()))
+}
+
+#[gtk::test]
+fn frame_switcher_title_display() {
+    use panel::TitleDisplay;
+
+    let (page, switcher, button) = switcher_button();
+    let title = || Some("Terminal".to_string());
+    assert_eq!(switcher.title_display(), TitleDisplay::Icon);
+    assert_eq!(switcher.title_overflow(), panel::TitleOverflow::Full);
+
+    for (display, expected, class) in [
+        (TitleDisplay::Title, (false, title()), "text-button"),
+        (
+            TitleDisplay::IconAndTitle,
+            (true, title()),
+            "image-text-button",
+        ),
+        (TitleDisplay::Icon, (true, None), "image-button"),
+    ] {
+        switcher.set_title_display(display);
+        assert_eq!(contents(&button), expected, "{display:?}");
+        assert!(button.has_css_class(class), "{display:?}");
+    }
+
+    switcher.set_title_display(TitleDisplay::IconAndTitle);
+    page.set_title(Some("Shell"));
+    assert_eq!(contents(&button), (true, Some("Shell".into())));
+
+    page.set_icon_name(None::<&str>);
+    for display in [TitleDisplay::Icon, TitleDisplay::IconAndTitle] {
+        switcher.set_title_display(display);
+        assert_eq!(contents(&button), (false, Some("Shell".into())));
+    }
+
+    page.set_icon_name(Some("utilities-terminal-symbolic"));
+    page.set_title(None::<&str>);
+    switcher.set_title_display(TitleDisplay::Title);
+    assert_eq!(contents(&button), (true, None));
+}
+
+#[gtk::test]
+fn frame_switcher_title_overflow() {
+    use gtk::pango::EllipsizeMode;
+    use panel::{TitleDisplay, TitleOverflow};
+
+    let (page, switcher, button) = switcher_button();
+    page.set_title(Some("A rather long page title"));
+    let min_width = || {
+        let child = button.child().expect("button child");
+        child.measure(gtk::Orientation::Horizontal, -1).0
+    };
+    let natural_width = || {
+        let child = button.child().expect("button child");
+        child.measure(gtk::Orientation::Horizontal, -1).1
+    };
+
+    for display in [TitleDisplay::Title, TitleDisplay::IconAndTitle] {
+        switcher.set_title_display(display);
+
+        switcher.set_title_overflow(TitleOverflow::Full);
+        let (_, label) = parts(&button);
+        assert_eq!(label.expect("label").ellipsize(), EllipsizeMode::None);
+        assert_eq!(min_width(), natural_width());
+
+        switcher.set_title_overflow(TitleOverflow::Ellipsize);
+        let (_, label) = parts(&button);
+        assert_eq!(label.expect("label").ellipsize(), EllipsizeMode::End);
+        assert!(min_width() < natural_width());
+
+        switcher.set_title_overflow(TitleOverflow::IconOnly);
+        let child = button.child().expect("button child");
+        let (image, label) = parts(&button);
+        let (image, label) = (image.expect("image"), label.expect("label"));
+        let (min, natural) = (min_width(), natural_width());
+        assert!(min < natural);
+        for (width, fits) in [(natural, true), (natural - 1, false), (natural, true)] {
+            child.allocate(width, 32, -1, None);
+            assert_eq!(label.is_child_visible(), fits, "{display:?} at {width}");
+            let keeps_icon = display == TitleDisplay::IconAndTitle;
+            assert_eq!(image.is_child_visible(), !fits || keeps_icon);
+        }
+    }
+
+    // Without an icon to fall back to, the title is ellipsized.
+    page.set_icon_name(None::<&str>);
+    let (_, label) = parts(&button);
+    assert_eq!(label.expect("label").ellipsize(), EllipsizeMode::End);
+}
+
 #[gtk::test]
 fn closing_a_clean_page() {
     panel::init();

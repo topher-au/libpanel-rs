@@ -116,6 +116,38 @@ source rather than reproducing them in the C library:
 
 ## Beyond upstream
 
+### Titles in the frame switcher
+
+Upstream's `PanelFrameSwitcher`, the default frame header, shows a page's icon
+or, if it has none, its title. Two properties change that.
+
+`title-display` chooses what each button shows. A page lacking the chosen part
+shows the one it has.
+
+| `panel::TitleDisplay` | In UI files | Shows |
+|---|---|---|
+| `Icon` (default) | `icon` | The icon |
+| `Title` | `title` | The title |
+| `IconAndTitle` | `icon-and-title` | The icon followed by the title |
+
+`title-overflow` chooses what a button does when its title does not fit. It
+applies to each button separately, whenever a title is shown.
+
+| `panel::TitleOverflow` | In UI files | Result |
+|---|---|---|
+| `IconOnly` | `icon-only` | Only the icon. The title of a page without one is ellipsized |
+| `Ellipsize` | `ellipsize` | The title is ellipsized, beside the icon if displayed |
+| `Full` (default) | `full` | The whole title, widening the switcher to fit |
+
+The defaults match upstream.
+
+```rust,ignore
+if let Some(switcher) = frame.header().and_downcast::<panel::FrameSwitcher>() {
+    switcher.set_title_display(panel::TitleDisplay::IconAndTitle);
+    switcher.set_title_overflow(panel::TitleOverflow::IconOnly);
+}
+```
+
 ### Larger drag-and-drop targets
 
 This implements upstream issue

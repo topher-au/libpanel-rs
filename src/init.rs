@@ -61,6 +61,8 @@ pub fn init() {
     crate::SessionItem::ensure_type();
     crate::Statusbar::ensure_type();
     crate::ThemeSelector::ensure_type();
+    crate::TitleDisplay::ensure_type();
+    crate::TitleOverflow::ensure_type();
     crate::ToggleButton::ensure_type();
     crate::Widget::ensure_type();
     crate::Workspace::ensure_type();
